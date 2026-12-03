@@ -643,17 +643,6 @@ export function DataTable<T>({
    * Tracked via ResizeObserver on the scroll container so the split recomputes
    * when the table resizes (zoom, sidebar collapse, window). */
   const [containerWidth, setContainerWidth] = useState<number | null>(null)
-  const scrollRefFlex = scrollRef
-  useEffect(() => {
-    const el = scrollRefFlex.current
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => {
-      setContainerWidth(entry.contentRect.width)
-    })
-    ro.observe(el)
-    setContainerWidth(el.clientWidth)
-    return () => ro.disconnect()
-  }, [])
 
   const flexColumns = useMemo(
     () => visibleColumns.filter((c) => (c.flex ?? 0) > 0),
@@ -1016,6 +1005,9 @@ export function DataTable<T>({
   /* ── Sticky-header scroll shadow (§6.1) ───────────────────────── */
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrolledX, setScrolledX] = useState(false)
+  /* Proportional stretch (§5.7): flex columns split leftover table width so the
+   * grid fills the container on zoom-out instead of truncating content. */
+  const [containerWidth, setContainerWidth] = useState<number | null>(null)
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el) return
@@ -1024,7 +1016,15 @@ export function DataTable<T>({
     }
     onScroll()
     el.addEventListener("scroll", onScroll, { passive: true })
-    return () => el.removeEventListener("scroll", onScroll)
+    const ro = new ResizeObserver(([entry]) => {
+      setContainerWidth(entry.contentRect.width)
+    })
+    ro.observe(el)
+    setContainerWidth(el.clientWidth)
+    return () => {
+      el.removeEventListener("scroll", onScroll)
+      ro.disconnect()
+    }
   }, [])
 
   const showColumnChooser = enableColumnVisibility && visibleColumns.filter((c) => !c.srOnly).length > 3
