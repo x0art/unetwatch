@@ -615,6 +615,7 @@ export function DataTable<T>({
     enableResize,
   })
   const density = columnState.density
+  const [containerWidth, setContainerWidth] = useState<number | null>(null)
 
   const orderIndex = useMemo(() => {
     const m = new Map<string, number>()
@@ -1003,9 +1004,6 @@ export function DataTable<T>({
   /* ── Sticky-header scroll shadow (§6.1) ───────────────────────── */
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrolledX, setScrolledX] = useState(false)
-  /* Proportional stretch (§5.7): flex columns split leftover table width so the
-   * grid fills the container on zoom-out instead of truncating content. */
-  const [containerWidth, setContainerWidth] = useState<number | null>(null)
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el) return
