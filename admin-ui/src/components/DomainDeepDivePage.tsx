@@ -16,15 +16,15 @@ import {
   Users,
   Copy,
 } from "lucide-react"
-import { useFilter } from "../contexts/FilterContext"
-import type { TimeRange, View } from "./Sidebar"
+import { useFilter, type TimeRange } from "../contexts/FilterContext"
+import type { View } from "./Sidebar"
 import {
   getDomainBreakdown,
   bulkAddBlacklist,
   bulkAddJaillist,
+  timeRangeToMinutesLive,
   type DomainBreakdown,
   type DomainClientRow,
-  type DomainUrlRow,
 } from "../api"
 import {
   Badge,
