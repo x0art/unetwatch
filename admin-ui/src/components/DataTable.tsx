@@ -616,6 +616,25 @@ export function DataTable<T>({
   })
   const density = columnState.density
 
+  const orderIndex = useMemo(() => {
+    const m = new Map<string, number>()
+    columnState.state.order.forEach((id, i) => m.set(id, i))
+    return m
+  }, [columnState.state.order])
+
+  const orderedColumns = useMemo(() => {
+    return [...slotOrdered].sort(
+      (a, b) => (orderIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+    )
+  }, [slotOrdered, orderIndex])
+
+  const visibleColumns = useMemo(() => {
+    return orderedColumns.filter((col) => {
+      if (col.srOnly) return true
+      return columnState.state.visibility[col.id] ?? !col.defaultHidden
+    })
+  }, [orderedColumns, columnState.state.visibility])
+
   /* ── Proportional stretch (§5.7) ──────────────────────────────────────
    * Columns that set `flex` share leftover table width so the grid fills the
    * container on zoom-out instead of leaving dead space or truncating content.
@@ -678,25 +697,6 @@ export function DataTable<T>({
     }
     return out
   }, [containerWidth, totalFlex, flexColumns, visibleColumns, defaults.defaultWidths, columnState.state.widths])
-
-  const orderIndex = useMemo(() => {
-    const m = new Map<string, number>()
-    columnState.state.order.forEach((id, i) => m.set(id, i))
-    return m
-  }, [columnState.state.order])
-
-  const orderedColumns = useMemo(() => {
-    return [...slotOrdered].sort(
-      (a, b) => (orderIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-    )
-  }, [slotOrdered, orderIndex])
-
-  const visibleColumns = useMemo(() => {
-    return orderedColumns.filter((col) => {
-      if (col.srOnly) return true
-      return columnState.state.visibility[col.id] ?? !col.defaultHidden
-    })
-  }, [orderedColumns, columnState.state.visibility])
 
   /* ── Quick filter (§5a) ───────────────────────────────────────── */
   const [quickQuery, setQuickQuery] = useState<string>(() => persistedOf(viewKey, "quickFilter") ?? "")
