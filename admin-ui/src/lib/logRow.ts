@@ -88,7 +88,7 @@ export function hostOfUrl(url: string): string {
  * reports domain-level matches through `blocked_by`, and the UI must show the
  * domain the row actually went to, not a restatement of the pattern.
  */
-export function getDestDomain(r: LogRow): string {
+export function getDestDomain(r: Pick<LogRow, "base_url" | "url" | "domain">): string {
   const baseUrl = (r.base_url ?? "").trim()
   if (baseUrl) return baseUrl
   const host = hostOfUrl((r.url ?? "").trim())

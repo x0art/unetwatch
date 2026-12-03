@@ -25,6 +25,7 @@ const VIEW_LABELS: Record<View, string> = {
   host: "Host Investigation",
   url: "URL Investigation",
   analytics: "Analytics",
+  domain: "Domain Investigation",
   "attck-fleet": "ATT&CK Fleet",
 }
 

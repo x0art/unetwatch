@@ -19,6 +19,7 @@ from app.routes import (
     attck,
     backup,
     blacklist,
+    domains,
     enrich,
     findings,
     hosts,
@@ -301,6 +302,7 @@ app.include_router(backup.router, dependencies=[Depends(verify_admin)])
 app.include_router(attck.router, dependencies=[Depends(verify_admin)])
 app.include_router(enrich.router, dependencies=[Depends(verify_admin)])
 app.include_router(hosts.router, dependencies=[Depends(verify_admin)])
+app.include_router(domains.router, dependencies=[Depends(verify_admin)])
 app.include_router(logs.router, dependencies=[Depends(verify_admin)])
 # Timezone router is mounted with the admin default like every other admin-UI
 # read: it exposes the operator's configured zone (mild config disclosure) and

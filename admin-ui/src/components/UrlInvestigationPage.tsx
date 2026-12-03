@@ -245,7 +245,7 @@ export function UrlInvestigationPage({
   const columns: DataTableColumn<UrlClientCount>[] = [
     {
       id: "client_ip",
-      slot: "identity",
+      slot: "subject",
       header: "Client IP",
       filterType: "text",
       accessor: (r) => r.client_ip,

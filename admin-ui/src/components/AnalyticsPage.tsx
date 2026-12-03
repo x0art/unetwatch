@@ -12,6 +12,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from "lucide-react"
 import {
   Button,
@@ -33,6 +34,7 @@ import {
 } from "./ui"
 import { DataTable, type DataTableColumn } from "./DataTable"
 import { TrendCharts, type TrendPoint } from "./TrendCharts"
+import { getDestDomain, actionVariant } from "../lib/logRow"
 import { formatInstant, useAbortable, useAutoRefresh, useGeneration } from "../lib/utils"
 import { LoadingIndicator, useElapsed } from "./loading"
 import { useFilter } from "../contexts/FilterContext"
@@ -44,6 +46,7 @@ import {
   getAnalyticsTopDomains,
   getAnalyticsTopClients,
   getFindings,
+  bulkDeleteFindings,
   formatBytes,
   type AnalyticsSummary,
   type AnalyticsBandwidth,
@@ -273,6 +276,20 @@ export function AnalyticsPage({
     void fetchRaw()
   }, [active, fetchRaw])
 
+  const handleBulkDelete = async (ids: Set<string | number>) => {
+    const numericIds = [...ids].map((id) => Number(id)).filter((n) => Number.isFinite(n))
+    if (numericIds.length === 0) return
+    try {
+      const res = await bulkDeleteFindings(numericIds)
+      setRaw((prev) => prev.filter((r) => !numericIds.includes(r.id)))
+      setRawTotal((prev) => prev - res.deleted)
+      toast({ title: "Deleted findings", description: `${res.deleted} finding(s) removed`, variant: "success" })
+      void fetchRaw()
+    } catch (e) {
+      toast({ title: "Delete failed", description: (e as Error).message, variant: "error" })
+    }
+  }
+
   // Refetch when search/range/page changes (search is server-side per page fetch).
   /* ── Stat card values ──────────────────────────────────────────────── */
 
@@ -482,17 +499,20 @@ export function AnalyticsPage({
         slot: "object",
         header: "Destination",
         filterType: "text",
-        accessor: (r) => r.base_url,
-        cell: (r) => (
-          <span className="flex items-center gap-1.5">
-            <span className="block max-w-[200px] truncate font-mono text-xs text-muted-foreground" title={r.base_url}>{r.base_url}</span>
-            <IconButton
-              icon={Search}
-              label="Open in URL Investigation"
-              onClick={() => openUrl(r.base_url)}
-            />
-          </span>
-        ),
+        accessor: (r) => getDestDomain(r),
+        cell: (r) => {
+          const domain = getDestDomain(r)
+          return (
+            <span className="flex items-center gap-1.5">
+              <span className="block max-w-[200px] truncate font-mono text-xs text-muted-foreground" title={domain}>{domain || "—"}</span>
+              <IconButton
+                icon={Search}
+                label="Open in URL Investigation"
+                onClick={() => openUrl(domain)}
+              />
+            </span>
+          )
+        },
       },
       {
         id: "action",
@@ -500,7 +520,7 @@ export function AnalyticsPage({
         header: "Action",
         filterType: "enum",
         accessor: (r) => r.action,
-        cell: (r) => <Badge variant={r.action === "DENY" ? "destructive" : r.action === "FLAG" ? "warning" : "success"}>{r.action || "ALLOW"}</Badge>,
+        cell: (r) => <Badge variant={actionVariant(r.action ?? "")}>{r.action || "ALLOW"}</Badge>,
         width: "w-24",
       },
       {
@@ -537,7 +557,7 @@ export function AnalyticsPage({
       {
         id: "volume",
         slot: "measures",
-        header: "Volume",
+        header: "Bytes",
         filterType: "number",
         accessor: (r) => {
           const dn = Number(r.bytes_downloaded) || 0
@@ -878,6 +898,15 @@ export function AnalyticsPage({
             page={rawPage}
             pageSize={rawPageSize}
             onPageChange={setRawPage}
+            selectable
+            bulkActions={[
+              {
+                label: "Delete",
+                icon: Trash2,
+                variant: "destructive",
+                onClick: handleBulkDelete,
+              },
+            ]}
             empty={{
               icon: SearchX,
               title: "No findings in window",

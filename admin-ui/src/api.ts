@@ -1194,6 +1194,51 @@ export interface UrlBreakdown {
   clients: UrlClientCount[]
 }
 
+/* ── Domain Deep Dive (US-002) ───────────────────────────────────── */
+
+export interface DomainClientRow {
+  client_ip: string
+  requests: number
+  last_seen: string | null
+  allow: number
+  deny: number
+}
+
+export interface DomainUrlRow {
+  url: string
+  count: number
+  last_seen: string | null
+}
+
+export interface DomainTimelinePoint {
+  bucket: string
+  count: number
+}
+
+export interface DomainBreakdown {
+  domain: string
+  total_requests: number
+  unique_ips: number
+  enforcements: number
+  risk_requests: number
+  clients: DomainClientRow[]
+  top_urls: DomainUrlRow[]
+  timeline: DomainTimelinePoint[]
+  es_online: boolean
+  source: string | null
+  window: string
+}
+
+export async function getDomainBreakdown(
+  domain: string,
+  opts?: { minutes?: number; timeRange?: string } & ReqOpts,
+): Promise<DomainBreakdown> {
+  const qs = new URLSearchParams()
+  if (opts?.minutes !== undefined) qs.set("minutes", String(opts.minutes))
+  if (opts?.timeRange) qs.set("timeRange", opts.timeRange)
+  return request(`/domains/${encodeURIComponent(domain)}?${qs}`, opts)
+}
+
 export async function getUrlBreakdown(
   url: string,
   opts?: { minutes?: number; limit?: number; source?: "findings" | "live" },
@@ -1831,7 +1876,7 @@ export async function getHostProfile(ip: string, timeRange: string, opts?: ReqOp
   //    supplies identity, byte totals and the raw counts, never a score.
   //    The window follows the selector (1h/24h/7d/30d) via timeRangeToMinutesLive.
   try {
-    const qRes = await runQuery(minutes, { q: cleanIp, ...opts })
+    const qRes = await runQuery(minutes, { ip: cleanIp, ...opts })
     if (qRes.items.length > 0 || qRes.total_requests > 0) {
       return hostProfileFromQuery(cleanIp, qRes)
     }

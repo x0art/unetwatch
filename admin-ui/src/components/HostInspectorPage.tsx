@@ -105,7 +105,8 @@ function looksLikeUrl(s: string): boolean {
     /^[a-z][a-z0-9+.-]*:\/\//i.test(s) ||
     s.includes("/") ||
     s.includes("?") ||
-    s.startsWith("www.")
+    s.startsWith("www.") ||
+    /[a-z0-9-]*[a-z][a-z0-9-]*\.[a-z0-9-]+/i.test(s)
   )
 }
 

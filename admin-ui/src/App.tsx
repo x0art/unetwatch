@@ -58,6 +58,9 @@ const HostInspectorPage = lazy(() =>
 const UrlInvestigationPage = lazy(() =>
   import("./components/UrlInvestigationPage").then((m) => ({ default: m.UrlInvestigationPage })),
 )
+const DomainDeepDivePage = lazy(() =>
+  import("./components/DomainDeepDivePage").then((m) => ({ default: m.DomainDeepDivePage })),
+)
 const AnalyticsPage = lazy(() =>
   import("./components/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
 )
@@ -94,7 +97,7 @@ function AppRoutes() {
   const VIEW_KEY = "unetwatch_view"
   const storedView = localStorage.getItem(VIEW_KEY) as AppView | null
   const [view, setView] = useState<AppView>(
-    storedView && ["dashboard", "query", "patterns", "findings", "blacklist", "jaillist", "redirects", "logs", "host", "url", "analytics", "attck-fleet", "report-host", "report-url"].includes(storedView)
+    storedView && ["dashboard", "query", "patterns", "findings", "blacklist", "jaillist", "redirects", "logs", "host", "url", "domain", "analytics", "attck-fleet", "report-host", "report-url"].includes(storedView)
       ? storedView
       : "dashboard",
   )
@@ -319,6 +322,11 @@ function AppRoutes() {
           {visited.has("url") && (
             <div hidden={view !== "url"}>
               <UrlInvestigationPage onNavigate={handleNavigate} active={view === "url"} />
+            </div>
+          )}
+          {visited.has("domain") && (
+            <div hidden={view !== "domain"}>
+              <DomainDeepDivePage onNavigate={handleNavigate} active={view === "domain"} />
             </div>
           )}
           {visited.has("analytics") && (

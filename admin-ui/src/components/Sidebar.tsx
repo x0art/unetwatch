@@ -15,6 +15,7 @@ import {
   ChevronRight,
   FileSearch,
   GitBranch,
+  Globe,
   LayoutDashboard,
   Link2,
   ListFilter,
@@ -111,6 +112,7 @@ export type View =
   /* ── Deep Dive pages ── */
   | "host"
   | "url"
+  | "domain"
   | "analytics"
   | "attck-fleet"
 
@@ -138,6 +140,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { view: "host", label: "Host Investigation", icon: Users },
       { view: "url", label: "URL Investigation", icon: Link2 },
+      { view: "domain", label: "Domain Investigation", icon: Globe },
       { view: "analytics", label: "Analytics", icon: BarChart3 },
     ],
   },

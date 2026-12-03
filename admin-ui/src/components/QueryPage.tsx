@@ -17,7 +17,7 @@ import {
 } from "lucide-react"
 import { useDebounce, useAutoRefresh } from "../lib/utils"
 import { useFilter } from "../contexts/FilterContext"
-import { getDestDomain, type LogRow } from "../lib/logRow"
+import { getDestDomain, actionVariant, type LogRow } from "../lib/logRow"
 import {
   type QueryDoc,
   type QueryResult,
@@ -261,9 +261,7 @@ const QUERY_COLUMNS: DataTableColumn<QueryDoc>[] = [
     header: "Action",
     filterType: "enum",
     accessor: (d) => d.action,
-    cell: (d) => (
-      <Badge variant={d.action === "ALLOW" ? "success" : "warning"}>{d.action}</Badge>
-    ),
+    cell: (d) => <Badge variant={actionVariant(d.action ?? "")}>{d.action}</Badge>,
     width: "w-24",
   },
   {
