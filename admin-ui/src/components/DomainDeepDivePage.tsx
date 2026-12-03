@@ -43,7 +43,7 @@ import {
 } from "./ui"
 import { DataTable, type DataTableColumn } from "./DataTable"
 import { TrendCharts, type TrendPoint } from "./TrendCharts"
-import { timeRangeToMinutesLive, useAbortable, useGeneration } from "../lib/utils"
+import { useAbortable, useGeneration } from "../lib/utils"
 
 function formatWhen(iso: string | null): string {
   if (!iso) return "—"
