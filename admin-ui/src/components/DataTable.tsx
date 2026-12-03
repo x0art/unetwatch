@@ -642,8 +642,6 @@ export function DataTable<T>({
    * in proportion to their `flex` weight, clamped by minWidth/maxWidth.
    * Tracked via ResizeObserver on the scroll container so the split recomputes
    * when the table resizes (zoom, sidebar collapse, window). */
-  const [containerWidth, setContainerWidth] = useState<number | null>(null)
-
   const flexColumns = useMemo(
     () => visibleColumns.filter((c) => (c.flex ?? 0) > 0),
     [visibleColumns],
