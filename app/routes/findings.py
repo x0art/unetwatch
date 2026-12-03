@@ -533,12 +533,17 @@ async def list_findings(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     exclude: list[str] | None = Query(None),
+    unique_domains: bool = Query(False),
 ):
     """List persisted findings, newest first, with total count for pagination.
 
     ``minutes`` narrows to the last N minutes (SQLite UTC window, same trick as
     the analytics endpoints) so the Analytics raw-data table can honor the
     selected range.
+
+    ``unique_domains`` deduplicates by base_url *before* counting and paging,
+    so `total` and every page describe distinct domains — never rows (which
+    would make page counts drift from `total`).
     """
     where = []
     params: list = []
@@ -567,13 +572,24 @@ async def list_findings(
 
     clause = f"WHERE {' AND '.join(where)}" if where else ""
 
+    # Unique-domain dedupe: pick one row per base_url (the newest, by id) in a
+    # subquery, then count/page over that set so total and offsets stay in sync.
+    dedupe_clause = ""
+    if unique_domains:
+        where_prefix = "WHERE " if not clause else " AND "
+        dedupe_clause = (
+            f"{where_prefix}id IN (SELECT MAX(id) FROM findings "
+            f"{clause} GROUP BY base_url)"
+        )
+
     count_cursor = await db.execute(
-        f"SELECT COUNT(*) as total FROM findings {clause}", params
+        f"SELECT COUNT(*) as total FROM findings {clause}{dedupe_clause}", params
     )
     total = (await count_cursor.fetchone())["total"]
 
     cursor = await db.execute(
-        f"SELECT * FROM findings {clause} ORDER BY id DESC LIMIT ? OFFSET ?",
+        f"SELECT * FROM findings {clause}{dedupe_clause} "
+        f"ORDER BY id DESC LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
     rows = await cursor.fetchall()

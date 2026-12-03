@@ -60,6 +60,48 @@ async def test_exclude_matches_base_url_domain_and_matched_patterns(client, db_p
     assert [row["client_ip"] for row in data["items"]] == ["4.4.4.4"]
 
 
+async def test_unique_domains_dedupe_before_pagination(client, db_path):
+    """Unique-domain dedupe must happen server-side before COUNT/LIMIT so
+    total and pages stay consistent (no client-side dedupe on a paginated
+    slice)."""
+    await _seed_findings(db_path, [
+        ("1.1.1.1", "", "http://netflix.example/watch", "netflix.example", "netflix.example", "[]", NOW),
+        ("2.2.2.2", "", "http://netflix.example/browse", "netflix.example", "netflix.example", "[]", NOW),
+        ("3.3.3.3", "", "http://safe.example/", "safe.example", "safe.example", "[]", NOW),
+    ])
+
+    res = client.get("/api/findings/", params=[("unique_domains", "true"), ("limit", "1")])
+
+    assert res.status_code == 200
+    data = res.json()
+    # Total counts distinct domains (2), not rows (3).
+    assert data["total"] == 2
+    # Single page returns one row from one of the two domains.
+    assert len(data["items"]) == 1
+    assert data["items"][0]["base_url"] in ("netflix.example", "safe.example")
+
+
+async def test_unique_domains_page_two_returns_second_domain(client, db_path):
+    """Page 2 of unique-domains returns the other domain, proving total/pages
+    stay in sync after server-side dedupe."""
+    await _seed_findings(db_path, [
+        ("1.1.1.1", "", "http://netflix.example/watch", "netflix.example", "netflix.example", "[]", NOW),
+        ("2.2.2.2", "", "http://netflix.example/browse", "netflix.example", "netflix.example", "[]", NOW),
+        ("3.3.3.3", "", "http://safe.example/", "safe.example", "safe.example", "[]", NOW),
+    ])
+
+    page1 = client.get("/api/findings/", params=[("unique_domains", "true"), ("limit", "1"), ("offset", "0")])
+    assert page1.status_code == 200
+    assert page1.json()["total"] == 2
+    assert len(page1.json()["items"]) == 1
+
+    page2 = client.get("/api/findings/", params=[("unique_domains", "true"), ("limit", "1"), ("offset", "1")])
+    assert page2.status_code == 200
+    assert page2.json()["total"] == 2
+    assert len(page2.json()["items"]) == 1
+    assert page2.json()["items"][0]["base_url"] != page1.json()["items"][0]["base_url"]
+
+
 async def test_exclude_does_not_match_client_or_server_ip(client, db_path):
     await _seed_findings(db_path, [
         ("203.0.113.9", "netflix-cache.example", "http://safe.example/", "safe.example", "safe.example", "[]", NOW),

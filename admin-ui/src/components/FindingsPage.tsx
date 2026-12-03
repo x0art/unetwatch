@@ -309,6 +309,7 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [search, setSearch] = useState(initialSearch ?? "")
   const [excludePatterns, setExcludePatterns] = useState("")
+  const [uniqueDomainsOnly, setUniqueDomainsOnly] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Finding | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
@@ -387,6 +388,7 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
         exclude: excludeTerms,
         limit: pageSize,
         offset: page * pageSize,
+        unique_domains: uniqueDomainsOnly,
       }, { signal }),
     )
       .then((data) => {
@@ -413,7 +415,7 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
         setLoading(false)
         setRefreshing(false)
       })
-  }, [run, genNext, genCurrent, debouncedSearch, excludeTerms, page, pageSize])
+  }, [run, genNext, genCurrent, debouncedSearch, excludeTerms, page, pageSize, uniqueDomainsOnly])
 
   useEffect(() => {
     // Gate on the in-app view, not the mount: App.tsx keeps every visited page
@@ -665,6 +667,18 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
             className="w-56 resize-y rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-ring"
           />
         </label>
+        <Button
+          variant={uniqueDomainsOnly ? "default" : "outline"}
+          size="sm"
+          onClick={() => {
+            setUniqueDomainsOnly((v) => !v)
+            setPage(0)
+          }}
+          aria-pressed={uniqueDomainsOnly}
+          aria-label="Unique domains"
+        >
+          {uniqueDomainsOnly ? "Unique domains" : "Unique domains"}
+        </Button>
         <Button
           variant="outline"
           size="sm"
