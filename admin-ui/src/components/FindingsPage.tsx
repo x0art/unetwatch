@@ -95,6 +95,7 @@ const FINDINGS_COLUMNS: DataTableColumn<Finding>[] = [
     accessor: (f) => f.log_timestamp,
     cell: (f) => <TimestampCell value={f.log_timestamp} />,
     defaultSortDir: "desc",
+    flex: 1,
   },
   {
     id: "client_ip",
@@ -103,6 +104,7 @@ const FINDINGS_COLUMNS: DataTableColumn<Finding>[] = [
     filterType: "text",
     accessor: (f) => f.client_ip,
     defaultSortDir: "asc",
+    flex: 1,
     cell: (f) => (
       <span className="flex items-center gap-1.5">
         <span className="font-mono text-xs">{f.client_ip}</span>
