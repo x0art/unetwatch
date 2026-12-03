@@ -176,6 +176,10 @@ export interface DataTableColumn<T> {
   minWidth?: number
   /** px ceiling; default 640. */
   maxWidth?: number
+  /** Proportional stretch weight: when set, the column grows/shrinks to fill
+   * remaining table width alongside other flex columns (fixed-width columns keep
+   * their px width). Default 0 keeps the column at its fixed/min width. */
+  flex?: number
   /** Default true. */
   resizable?: boolean
 
@@ -611,6 +615,69 @@ export function DataTable<T>({
     enableResize,
   })
   const density = columnState.density
+
+  /* ── Proportional stretch (§5.7) ──────────────────────────────────────
+   * Columns that set `flex` share leftover table width so the grid fills the
+   * container on zoom-out instead of leaving dead space or truncating content.
+   * Fixed/min-width columns keep their px width; flex columns split the rest
+   * in proportion to their `flex` weight, clamped by minWidth/maxWidth.
+   * Tracked via ResizeObserver on the scroll container so the split recomputes
+   * when the table resizes (zoom, sidebar collapse, window). */
+  const [containerWidth, setContainerWidth] = useState<number | null>(null)
+  const scrollRefFlex = scrollRef
+  useEffect(() => {
+    const el = scrollRefFlex.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => {
+      setContainerWidth(entry.contentRect.width)
+    })
+    ro.observe(el)
+    setContainerWidth(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+
+  const flexColumns = useMemo(
+    () => visibleColumns.filter((c) => (c.flex ?? 0) > 0),
+    [visibleColumns],
+  )
+  const totalFlex = useMemo(
+    () => flexColumns.reduce((s, c) => s + (c.flex ?? 0), 0),
+    [flexColumns],
+  )
+  const flexWidths = useMemo(() => {
+    if (containerWidth == null || totalFlex <= 0 || flexColumns.length === 0)
+      return {}
+    // Fixed columns consume their resolved width first.
+    let fixed = 0
+    for (const c of visibleColumns) {
+      const w = columnState.state.widths[c.id] ?? defaults.defaultWidths[c.id] ?? (c.width ? parsePxWidth(c.width) : undefined)
+      if (w !== undefined) fixed += w
+      else fixed += c.minWidth ?? 64
+    }
+    const gap = containerWidth - fixed
+    if (gap <= 0) return {}
+    const out: Record<string, number> = {}
+    let remaining = gap
+    const rest = [...flexColumns]
+    for (let i = 0; i < rest.length; i++) {
+      const c = rest[i]
+      const share = Math.round(((c.flex ?? 0) / totalFlex) * gap)
+      const min = c.minWidth ?? 64
+      const max = c.maxWidth ?? 640
+      const w = Math.min(Math.max(share, min), max)
+      out[c.id] = w
+      remaining -= w
+    }
+    // Distribute any rounding leftover to the first flex column (within bounds).
+    if (remaining !== 0 && flexColumns.length > 0) {
+      const first = flexColumns[0]
+      const cur = out[first.id] ?? 0
+      const min = first.minWidth ?? 64
+      const max = first.maxWidth ?? 640
+      out[first.id] = Math.min(Math.max(cur + remaining, min), max)
+    }
+    return out
+  }, [containerWidth, totalFlex, flexColumns, visibleColumns, defaults.defaultWidths, columnState.state.widths])
 
   const orderIndex = useMemo(() => {
     const m = new Map<string, number>()
@@ -1179,7 +1246,8 @@ export function DataTable<T>({
                 const active = sortable && sortState.key === col.id
                 const filterable = enableFiltering && !col.srOnly && col.enableColumnFilter !== false
                 const stickySide = resolveSticky(col, anyTagged)
-                const widthPx = columnState.state.widths[col.id] ?? defaults.defaultWidths[col.id]
+                const widthPx =
+                  flexWidths[col.id] ?? columnState.state.widths[col.id] ?? defaults.defaultWidths[col.id]
                 return (
                   <th
                     key={col.id}
@@ -1316,6 +1384,12 @@ export function DataTable<T>({
                       return (
                         <td
                           key={col.id}
+                          style={{
+                            width:
+                              flexWidths[col.id] ??
+                              columnState.state.widths[col.id] ??
+                              defaults.defaultWidths[col.id],
+                          }}
                           className={cn(
                             pad.td,
                             alignClass(col.align),

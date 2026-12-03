@@ -290,6 +290,7 @@ export function DomainDeepDivePage({
         slot: "identity",
         header: "Client IP",
         filterType: "text",
+        flex: 1,
         accessor: (r) => r.client_ip,
         cell: (r) => (
           <span className="flex items-center gap-1.5">

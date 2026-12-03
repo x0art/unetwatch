@@ -307,7 +307,6 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [search, setSearch] = useState(initialSearch ?? "")
   const [excludePatterns, setExcludePatterns] = useState("")
-  const [uniqueDomainsOnly, setUniqueDomainsOnly] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Finding | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
@@ -639,20 +638,6 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
   }
   const columns: DataTableColumn<Finding>[] = FINDINGS_COLUMNS
 
-  // Optional dedupe to one row per unique domain (base_url).
-  const tableFindings = useMemo(() => {
-    if (!uniqueDomainsOnly) return findings
-    const seen = new Set<string>()
-    const out: Finding[] = []
-    for (const f of findings) {
-      const key = f.base_url || f.url
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push(f)
-    }
-    return out
-  }, [findings, uniqueDomainsOnly])
-
   return (
     <div className="space-y-5">
       <PageHeader
@@ -678,14 +663,6 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
             className="w-56 resize-y rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-ring"
           />
         </label>
-        <Button
-          variant={uniqueDomainsOnly ? "default" : "outline"}
-          size="sm"
-          onClick={() => setUniqueDomainsOnly((v) => !v)}
-          aria-pressed={uniqueDomainsOnly}
-        >
-          {uniqueDomainsOnly ? "Unique domains" : "Unique domains"}
-        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -746,7 +723,7 @@ export function FindingsPage({ initialSearch, onNavigate, active = true }: { ini
 >
 <DataTable
         columns={columns}
-        data={tableFindings}
+        data={findings}
         rowId={FINDINGS_ROW_ID}
         loading={loading}
         selectable
