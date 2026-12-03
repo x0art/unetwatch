@@ -717,12 +717,14 @@ export async function getFindings(params?: {
   limit?: number
   offset?: number
   exclude?: string[]
+  unique_domains?: boolean
 }, opts?: ReqOpts): Promise<FindingsResponse> {
   const qs = new URLSearchParams()
   if (params?.search) qs.set("search", params.search)
   if (params?.minutes) qs.set("minutes", String(params.minutes))
   if (params?.limit) qs.set("limit", String(params.limit))
   if (params?.offset) qs.set("offset", String(params.offset))
+  if (params?.unique_domains) qs.set("unique_domains", "true")
   for (const term of params?.exclude ?? []) qs.append("exclude", term)
   return request(`/findings/?${qs}`, opts)
 }
