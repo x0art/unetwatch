@@ -499,3 +499,135 @@ async def _run_sync_cycling(monkeypatch, bodies, db_path, allow_empty_prune=Fals
         finals.append(frozenset(final))
     # Determinism: every repeat must converge to the same final set.
     assert len(set(finals)) == 1, f"non-deterministic final sets across repeats: {finals}"
+# ----- Upstream vs local diff (read-only compare) -----
+
+
+async def _run_diff(monkeypatch, db_path, body=None, seed=None):
+    """Run get_upstream_jaillist_diff with the fetch layer stubbed."""
+    from app.config import get_settings
+    from app.database import get_db, init_db
+    from app.services import upstream_jaillist as uj
+
+    _reset_last_sync()
+    if body is None:
+        monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", "")
+    else:
+        monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", JAIL_FEED)
+    get_settings.cache_clear()
+
+    async def fake_fetch(url: str) -> str:
+        assert url == JAIL_FEED
+        return body
+
+    monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
+    try:
+        await init_db()
+        if seed:
+            db = await get_db()
+            try:
+                for value, source in seed:
+                    await db.execute(
+                        "INSERT OR IGNORE INTO jaillist_entries (value, source)"
+                        " VALUES (?, ?)",
+                        (value, source),
+                    )
+                await db.commit()
+            finally:
+                await db.close()
+        return await uj.get_upstream_jaillist_diff()
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_diff_disabled_when_env_empty(monkeypatch, db_path):
+    result = await _run_diff(monkeypatch, db_path)
+    assert result == {
+        "ok": True,
+        "reason": None,
+        "disabled": True,
+        "upstream_count": 0,
+        "local_count": 0,
+        "to_add": [],
+        "to_prune": [],
+        "unchanged_count": 0,
+        "local_only_count": 0,
+        "errors": [],
+    }
+
+
+async def test_diff_computes_adds_prunes_unchanged_and_local_only(monkeypatch, db_path):
+    seed = [
+        ("10.8.8.8/32", "upstream"),
+        ("10.8.8.7/32", "upstream"),
+        ("10.8.8.9/32", "manual"),
+        ("10.8.8.6/32", "finding"),
+    ]
+    result = await _run_diff(
+        monkeypatch,
+        db_path,
+        body="10.8.8.8\n10.8.8.10\nbad\n",
+        seed=seed,
+    )
+    assert result["disabled"] is False
+    assert result["ok"] is True
+    assert result["upstream_count"] == 2
+    assert result["local_count"] == 4
+    assert result["to_add"] == ["10.8.8.10/32"]
+    assert result["to_prune"] == ["10.8.8.7/32"]
+    assert result["unchanged_count"] == 1
+    assert result["local_only_count"] == 2
+    assert result["errors"] == [
+        {"value": "bad", "error": "value must be a single IP address"}
+    ]
+
+
+async def test_diff_fetch_error(monkeypatch, db_path):
+    from app.config import get_settings
+    from app.database import init_db
+    from app.services import upstream_jaillist as uj
+
+    async def fake_fetch(url: str) -> str:
+        raise RuntimeError("http_502")
+
+    _reset_last_sync()
+    monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", JAIL_FEED)
+    get_settings.cache_clear()
+    monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
+    try:
+        await init_db()
+        result = await uj.get_upstream_jaillist_diff()
+    finally:
+        get_settings.cache_clear()
+
+    assert result["disabled"] is False
+    assert result["ok"] is False
+    assert result["reason"] == "http_502"
+    assert result["to_add"] == []
+    assert result["errors"] == []
+
+
+async def test_upstream_diff_route(monkeypatch, client):
+    from app.config import get_settings
+    from app.services import upstream_jaillist as uj
+
+    async def fake_fetch(url: str) -> str:
+        return "10.9.9.9\n"
+
+    monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
+    monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", JAIL_FEED)
+    get_settings.cache_clear()
+    try:
+        resp = client.get("/api/jaillist/upstream-diff")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["disabled"] is False
+        assert body["upstream_count"] == 1
+        assert body["local_count"] == 0
+        assert body["to_add"] == ["10.9.9.9/32"]
+        assert body["to_prune"] == []
+        assert body["unchanged_count"] == 0
+        assert body["local_only_count"] == 0
+        assert body["errors"] == []
+    finally:
+        get_settings.cache_clear()

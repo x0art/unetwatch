@@ -779,3 +779,160 @@ async def test_sync_concurrent_serialized(monkeypatch, db_path):
         finals.append(frozenset(final))
     # Determinism: every repeat must converge to the same final set.
     assert len(set(finals)) == 1, f"non-deterministic final sets across repeats: {finals}"
+# ----- Upstream vs local diff (read-only compare) -----
+
+
+async def _run_diff(monkeypatch, db_path, urls_body=None, ips_body=None, seed=None):
+    """Run get_upstream_blacklist_diff with the fetch layer stubbed.
+
+    ``urls_body``/``ips_body`` is served for the corresponding feed (pass
+    ``None`` to leave that feed disabled). ``seed`` is a list of
+    ``(kind, value, source)`` rows inserted before the diff.
+    """
+    from app.config import get_settings
+    from app.database import get_db, init_db
+    from app.services import upstream_blacklist as ub
+
+    if urls_body is None:
+        monkeypatch.setenv("UPSTREAM_BLACKLIST_URLS", "")
+    else:
+        monkeypatch.setenv("UPSTREAM_BLACKLIST_URLS", URLS_FEED)
+    if ips_body is None:
+        monkeypatch.setenv("UPSTREAM_BLACKLIST_IPS", "")
+    else:
+        monkeypatch.setenv("UPSTREAM_BLACKLIST_IPS", IPS_FEED)
+    get_settings.cache_clear()
+
+    async def fake_fetch(url):
+        if urls_body is not None and url == URLS_FEED:
+            return urls_body
+        if ips_body is not None and url == IPS_FEED:
+            return ips_body
+        raise AssertionError(f"unexpected fetch url: {url}")
+
+    monkeypatch.setattr(ub, "_fetch_text", fake_fetch)
+    try:
+        await init_db()
+        if seed:
+            db = await get_db()
+            try:
+                for kind, value, source in seed:
+                    await db.execute(
+                        "INSERT OR IGNORE INTO blacklist_entries (kind, value, source)"
+                        " VALUES (?, ?, ?)",
+                        (kind, value, source),
+                    )
+                await db.commit()
+            finally:
+                await db.close()
+        return await ub.get_upstream_blacklist_diff()
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_diff_disabled_when_no_feeds(monkeypatch, db_path):
+    result = await _run_diff(monkeypatch, db_path)
+    assert result == {
+        "ok": True,
+        "reason": None,
+        "disabled": True,
+        "feeds": {},
+    }
+
+
+async def test_diff_computes_adds_prunes_unchanged_and_local_only(monkeypatch, db_path):
+    seed = [
+        ("url", "keep.example.com", "upstream"),
+        ("url", "prune.example.com", "upstream"),
+        ("url", "untouched.example.com", "finding"),
+        ("ip", "1.2.3.4", "upstream"),
+    ]
+    result = await _run_diff(
+        monkeypatch,
+        db_path,
+        urls_body="keep.example.com\nadd.example.com\nbad\n",
+        ips_body="1.2.3.4\n9.9.9.9\n",
+        seed=seed,
+    )
+    assert result["disabled"] is False
+    assert result["ok"] is True
+    urls = result["feeds"]["urls"]
+    assert urls["kind"] == "url"
+    assert urls["ok"] is True
+    assert urls["reason"] is None
+    assert urls["upstream_count"] == 2
+    assert urls["local_count"] == 3
+    assert urls["to_add"] == ["add.example.com"]
+    assert urls["to_prune"] == ["prune.example.com"]
+    assert urls["unchanged_count"] == 1
+    assert urls["local_only_count"] == 1
+    assert urls["errors"] == [
+        {"value": "bad", "error": "value must be a URL (http://...) or IPv4 address"}
+    ]
+    ips = result["feeds"]["ips"]
+    assert ips["kind"] == "ip"
+    assert ips["upstream_count"] == 2
+    assert ips["local_count"] == 1
+    assert ips["to_add"] == ["9.9.9.9"]
+    assert ips["to_prune"] == []
+    assert ips["unchanged_count"] == 1
+    assert ips["local_only_count"] == 0
+    assert ips["errors"] == []
+
+
+async def test_diff_dead_feed_does_not_starve_other(monkeypatch, db_path):
+    from app.config import get_settings
+    from app.database import init_db
+    from app.services import upstream_blacklist as ub
+
+    async def boom(url):
+        if url == URLS_FEED:
+            raise RuntimeError("http_502")
+        return "1.2.3.4\n"
+
+    monkeypatch.setenv("UPSTREAM_BLACKLIST_URLS", URLS_FEED)
+    monkeypatch.setenv("UPSTREAM_BLACKLIST_IPS", IPS_FEED)
+    get_settings.cache_clear()
+    monkeypatch.setattr(ub, "_fetch_text", boom)
+    try:
+        await init_db()
+        result = await ub.get_upstream_blacklist_diff()
+    finally:
+        get_settings.cache_clear()
+
+    assert result["disabled"] is False
+    assert result["ok"] is False
+    urls = result["feeds"]["urls"]
+    assert urls["ok"] is False
+    assert urls["reason"] == "http_502"
+    assert urls["to_add"] == []
+    ips = result["feeds"]["ips"]
+    assert ips["ok"] is True
+
+
+async def test_upstream_diff_route(monkeypatch, client):
+    from app.config import get_settings
+    from app.services import upstream_blacklist as ub
+
+    async def fake_fetch(url: str) -> str:
+        return "route.example.com\n"
+
+    monkeypatch.setattr(ub, "_fetch_text", fake_fetch)
+    monkeypatch.setenv("UPSTREAM_BLACKLIST_URLS", URLS_FEED)
+    monkeypatch.setenv("UPSTREAM_BLACKLIST_IPS", "")
+    get_settings.cache_clear()
+    try:
+        resp = client.get("/api/blacklist/upstream-diff")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["disabled"] is False
+        assert set(body["feeds"]) == {"urls"}
+        feed = body["feeds"]["urls"]
+        assert feed["ok"] is True
+        assert feed["kind"] == "url"
+        assert feed["to_add"] == ["route.example.com"]
+        assert feed["to_prune"] == []
+        assert feed["errors"] == []
+    finally:
+        get_settings.cache_clear()

@@ -188,6 +188,18 @@ async def upstream_status():
     return await get_upstream_status()
 
 
+@router.get("/upstream-diff", dependencies=[Depends(verify_admin)])
+async def upstream_diff():
+    """Read-only diff of configured upstream feeds vs local blacklist rows.
+
+    Only fetches upstream and selects local rows: no inserts, deletes, or
+    commits. Requires admin.
+    """
+    from app.services.upstream_blacklist import get_upstream_blacklist_diff
+
+    return await get_upstream_blacklist_diff()
+
+
 @router.post("/sanction-domains", dependencies=[Depends(verify_admin)])
 async def sanction_domains_route(db=Depends(get_db_conn)):
     """Re-derive the domain feed from the URL rows now; returns the stats.

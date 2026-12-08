@@ -152,6 +152,18 @@ async def upstream_status():
     return await get_upstream_status()
 
 
+@router.get("/upstream-diff", dependencies=[Depends(verify_admin)])
+async def upstream_diff():
+    """Read-only diff of the configured upstream jaillist vs local rows.
+
+    Only fetches upstream and selects local rows: no inserts, deletes, or
+    commits. Requires admin.
+    """
+    from app.services.upstream_jaillist import get_upstream_jaillist_diff
+
+    return await get_upstream_jaillist_diff()
+
+
 @router.delete(
     "/{value}",
     status_code=status.HTTP_204_NO_CONTENT,

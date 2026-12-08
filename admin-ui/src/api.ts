@@ -1456,6 +1456,49 @@ export async function syncJaillistUpstream(): Promise<UpstreamSyncResult> {
   return request("/jaillist/upstream-sync", { method: "POST" })
 }
 
+/* ── Blacklist / jaillist upstream diff ─────────────────────────── */
+
+export interface BlacklistFeedDiff {
+  kind: "url" | "ip"
+  ok: boolean
+  reason: string | null
+  upstream_count: number
+  local_count: number
+  to_add: string[]
+  to_prune: string[]
+  unchanged_count: number
+  local_only_count: number
+  errors: { value: string; error: string }[]
+}
+
+export interface BlacklistUpstreamDiff {
+  ok: boolean
+  reason: string | null
+  disabled: boolean
+  feeds: { urls?: BlacklistFeedDiff; ips?: BlacklistFeedDiff }
+}
+
+export interface JaillistUpstreamDiff {
+  ok: boolean
+  reason: string | null
+  disabled: boolean
+  upstream_count: number
+  local_count: number
+  to_add: string[]
+  to_prune: string[]
+  unchanged_count: number
+  local_only_count: number
+  errors: { value: string; error: string }[]
+}
+
+export async function getBlacklistUpstreamDiff(opts?: ReqOpts): Promise<BlacklistUpstreamDiff> {
+  return request("/blacklist/upstream-diff", opts)
+}
+
+export async function getJaillistUpstreamDiff(opts?: ReqOpts): Promise<JaillistUpstreamDiff> {
+  return request("/jaillist/upstream-diff", opts)
+}
+
 /* ── Redirect tracker ──────────────────────────────────────────── */
 
 export async function listTrackedUrls(params?: {

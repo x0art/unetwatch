@@ -228,3 +228,81 @@ async def get_upstream_status() -> dict:
         "last_deleted_sample": _LAST_SYNC["last_deleted_sample"],
         "upstream_count": upstream_count,
     }
+
+
+async def get_upstream_jaillist_diff() -> dict:
+    """Read-only comparison of the configured upstream jaillist vs local rows.
+
+    Fetches the upstream list, normalizes its lines, and diffs against
+    ``jaillist_entries``. Inserts nothing, deletes nothing, commits
+    nothing.
+    """
+    from app.config import get_settings
+    from app.database import get_db
+    from app.services.jaillist import normalize_jaillist_value
+
+    url = get_settings().upstream_jaillist_urls
+    if not url:
+        return {
+            "ok": True,
+            "reason": None,
+            "disabled": True,
+            "upstream_count": 0,
+            "local_count": 0,
+            "to_add": [],
+            "to_prune": [],
+            "unchanged_count": 0,
+            "local_only_count": 0,
+            "errors": [],
+        }
+
+    db = await get_db()
+    try:
+        cursor = await db.execute("SELECT value, source FROM jaillist_entries")
+        rows = await cursor.fetchall()
+    finally:
+        await db.close()
+
+    local_all = {value for value, _source in rows}
+    local_upstream = {value for value, source in rows if source == "upstream"}
+    local_manual_finding = {
+        value for value, source in rows if source in ("manual", "finding")
+    }
+
+    try:
+        text = await _fetch_text(url)
+    except Exception as e:
+        return {
+            "ok": False,
+            "reason": str(e) or type(e).__name__,
+            "disabled": False,
+            "upstream_count": 0,
+            "local_count": len(local_all),
+            "to_add": [],
+            "to_prune": [],
+            "unchanged_count": 0,
+            "local_only_count": 0,
+            "errors": [],
+        }
+
+    upstream_set: set[str] = set()
+    errors: list[dict] = []
+    for raw in parse_upstream_body(text):
+        try:
+            upstream_set.add(normalize_jaillist_value(raw))
+        except ValueError as e:
+            # Invalid lines are reported per-line, never silent.
+            errors.append({"value": raw, "error": str(e)})
+
+    return {
+        "ok": True,
+        "reason": None,
+        "disabled": False,
+        "upstream_count": len(upstream_set),
+        "local_count": len(local_all),
+        "to_add": sorted(upstream_set - local_all),
+        "to_prune": sorted(local_upstream - upstream_set),
+        "unchanged_count": len(upstream_set & local_upstream),
+        "local_only_count": len(local_manual_finding - upstream_set),
+        "errors": errors,
+    }

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ListPlus } from "lucide-react"
+import { Copy, GitCompare, ListPlus } from "lucide-react"
 import {
   addClientIpToJaillist,
   bulkAddJaillist,
   bulkDeleteJaillist,
   deleteJaillistEntry,
   getJaillistIps,
+  getJaillistUpstreamDiff,
   getJaillistUpstreamStatus,
   syncJaillistUpstream,
+  type JaillistUpstreamDiff,
   type JaillistUpstreamStatus,
 } from "../api"
 import { FeedCard, type UpstreamFeedState } from "./BlacklistPage"
@@ -24,6 +26,30 @@ import {
   PageHeader,
   useToast,
 } from "./ui"
+
+/** Human-readable rendering of a jaillist upstream diff, for the clipboard. */
+function formatJaillistDiff(diff: JaillistUpstreamDiff): string {
+  const lines: string[] = ["Jaillist — local vs upstream", ""]
+  if (diff.disabled) {
+    lines.push("Upstream is not configured — nothing to compare.")
+    return lines.join("\n")
+  }
+  lines.push(`upstream: ${diff.upstream_count}  local: ${diff.local_count}  unchanged: ${diff.unchanged_count}  local-only: ${diff.local_only_count}`)
+  if (diff.to_add.length) {
+    lines.push("Would be added:")
+    for (const value of diff.to_add) lines.push(`+ ${value}`)
+  }
+  if (diff.to_prune.length) {
+    lines.push("Would be removed:")
+    for (const value of diff.to_prune) lines.push(`- ${value}`)
+  }
+  if (!diff.to_add.length && !diff.to_prune.length) lines.push("In sync — nothing would change.")
+  if (diff.errors.length) {
+    lines.push("Errors:")
+    for (const e of diff.errors) lines.push(`${e.value}: ${e.error}`)
+  }
+  return lines.join("\n")
+}
 
 // WHY active: App.tsx keeps every visited page mounted behind a CSS `hidden`
 // wrapper, so a hidden Jaillist page would keep firing its mount feed read.
@@ -55,6 +81,12 @@ export function JaillistPage({ active = true }: { active?: boolean } = {}) {
   // Upstream sync status for the single jail feed.
   const [upstreamStatus, setUpstreamStatus] = useState<JaillistUpstreamStatus | null>(null)
   const [upstreamSyncing, setUpstreamSyncing] = useState(false)
+
+  // Upstream diff (compare local vs upstream, on demand).
+  const [compareOpen, setCompareOpen] = useState(false)
+  const [compareDiff, setCompareDiff] = useState<JaillistUpstreamDiff | null>(null)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
 
   const { toast } = useToast()
 
@@ -138,6 +170,25 @@ export function JaillistPage({ active = true }: { active?: boolean } = {}) {
       toast({ title: "Upstream fetch failed", description: (e as Error).message, variant: "error" })
     } finally {
       setUpstreamSyncing(false)
+    }
+  }
+
+  const handleCompare = async () => {
+    setCompareError(null)
+    setCompareDiff(null)
+    setCompareLoading(true)
+    try {
+      const diff = await getJaillistUpstreamDiff()
+      if (!diff.ok) {
+        setCompareError(diff.reason ?? "Failed to compare with upstream")
+      } else {
+        setCompareDiff(diff)
+      }
+    } catch (e) {
+      setCompareError((e as Error).message)
+    } finally {
+      setCompareLoading(false)
+      setCompareOpen(true)
     }
   }
 
@@ -261,7 +312,26 @@ export function JaillistPage({ active = true }: { active?: boolean } = {}) {
       <PageHeader
         title="Jaillist"
         description="Jailed client IPs, consumed as a plain-text feed by the firewall/fail2ban enforcement layer via /api/jaillist/ips.txt."
-      />
+      >
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleCompare}
+          disabled={compareLoading}
+        >
+          {compareLoading ? (
+            <>
+              <LoadingIcon className="h-3.5 w-3.5" />
+              Comparing…
+            </>
+          ) : (
+            <>
+              <GitCompare className="h-3.5 w-3.5" />
+              Compare with upstream
+            </>
+          )}
+        </Button>
+      </PageHeader>
 
       <div className="rounded-md border border-border bg-card shadow-sm space-y-4 p-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -395,6 +465,94 @@ export function JaillistPage({ active = true }: { active?: boolean } = {}) {
               {bulkSubmitting ? "Adding…" : `Add${bulkLines.length > 0 ? ` (${bulkLines.length})` : ""}`}
             </Button>
           </div>
+        </div>
+      </Dialog>
+
+      {/* Compare with upstream */}
+      <Dialog
+        open={compareOpen}
+        onClose={() => {
+          setCompareOpen(false)
+          setCompareDiff(null)
+          setCompareError(null)
+          setCompareLoading(false)
+        }}
+        title="Compare with upstream"
+        description="Upstream values missing locally would be added to the jaillist; local values missing upstream would be pruned."
+      >
+        <div className="space-y-4">
+          {compareLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoadingIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              Comparing feeds…
+            </div>
+          ) : compareError ? (
+            <Callout title="Compare failed">{compareError}</Callout>
+          ) : compareDiff ? (
+            <>
+              {compareDiff.disabled ? (
+                <Callout tone="warning">Upstream is not configured — nothing to compare.</Callout>
+              ) : (
+                <>
+                  <h3 className="text-sm font-medium">Jail feed</h3>
+                  <p className="text-xs text-muted-foreground">
+                    upstream {compareDiff.upstream_count} · local {compareDiff.local_count} · unchanged {compareDiff.unchanged_count} · local-only {compareDiff.local_only_count}
+                  </p>
+                  {!compareDiff.ok && compareDiff.reason ? (
+                    <Callout>{compareDiff.reason}</Callout>
+                  ) : null}
+                  {compareDiff.errors.length > 0 ? (
+                    <div className="border border-border rounded-md p-2 text-xs text-muted-foreground">
+                      {compareDiff.errors.map((e, i) => (
+                        <div key={i}>{e.value}: {e.error}</div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {compareDiff.to_add.length > 0 ? (
+                    <section className="space-y-1">
+                      <h4 className="text-xs font-semibold text-muted-foreground">
+                        Would be added ({compareDiff.to_add.length})
+                      </h4>
+                      <ul className="text-xs font-mono space-y-1 list-disc pl-4">
+                        {compareDiff.to_add.map((value) => (
+                          <li key={value}>{value}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : null}
+                  {compareDiff.to_prune.length > 0 ? (
+                    <section className="space-y-1">
+                      <h4 className="text-xs font-semibold text-muted-foreground">
+                        Would be removed ({compareDiff.to_prune.length})
+                      </h4>
+                      <ul className="text-xs font-mono space-y-1 list-disc pl-4">
+                        {compareDiff.to_prune.map((value) => (
+                          <li key={value}>{value}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : null}
+                  {compareDiff.to_add.length === 0 && compareDiff.to_prune.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">In sync — nothing would change.</p>
+                  ) : null}
+                </>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" onClick={() => setCompareOpen(false)}>
+                  Close
+                </Button>
+                <Button
+                  onClick={async () => {
+                    await copy(formatJaillistDiff(compareDiff!), "Jaillist diff")
+                  }}
+                  disabled={!compareDiff || compareDiff.disabled}
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy
+                </Button>
+              </div>
+            </>
+          ) : null}
         </div>
       </Dialog>
     </div>

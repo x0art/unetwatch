@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   ArrowDownToLine,
   Copy,
+  GitCompare,
   Link2,
   ListPlus,
   RefreshCcw,
@@ -14,13 +15,17 @@ import {
   bulkDeleteBlacklist,
   deleteBlacklistEntry,
   getBlacklistSet,
+  getBlacklistUpstreamDiff,
   getBlacklistUpstreamStatus,
   sanctionBlacklistDomains,
   syncBlacklistUpstream,
   type BlacklistEntry,
+  type BlacklistUpstreamDiff,
   type BlacklistUpstreamStatus,
 } from "../api"
+
 import { copyText } from "../lib/utils"
+
 import {
   Badge,
   Button,
@@ -141,6 +146,37 @@ function formatUpstreamLine(u: UpstreamFeedState): string {
   const when = new Date(u.lastSync)
   const stamp = Number.isNaN(when.getTime()) ? u.lastSync : when.toLocaleString()
   return `Upstream · ${stamp} — ${u.lastAdded} added · ${u.lastSkipped} skipped · ${u.lastErrors} errors`
+}
+
+/** Human-readable rendering of a blacklist upstream diff, for the clipboard. */
+function formatBlacklistDiff(diff: BlacklistUpstreamDiff): string {
+  const lines: string[] = ["Blacklist — local vs upstream", ""]
+  if (diff.disabled) {
+    lines.push("Upstream is not configured — nothing to compare.")
+    return lines.join("\n")
+  }
+  for (const [key, feed] of Object.entries(diff.feeds ?? {})) {
+    if (!feed) continue
+    lines.push(`${key === "urls" ? "URL" : "IP"} feed:`)
+    lines.push(
+      `  upstream: ${feed.upstream_count}  local: ${feed.local_count}  unchanged: ${feed.unchanged_count}  local-only: ${feed.local_only_count}`,
+    )
+    if (feed.to_add.length) {
+      lines.push("  Would be added:")
+      for (const value of feed.to_add) lines.push(`  + ${value}`)
+    }
+    if (feed.to_prune.length) {
+      lines.push("  Would be removed:")
+      for (const value of feed.to_prune) lines.push(`  - ${value}`)
+    }
+    if (!feed.to_add.length && !feed.to_prune.length) lines.push("  In sync — nothing would change.")
+    if (feed.errors.length) {
+      lines.push("  Errors:")
+      for (const e of feed.errors) lines.push(`  ${e.value}: ${e.error}`)
+    }
+    lines.push("")
+  }
+  return lines.join("\n")
 }
 
 export function FeedCard({
@@ -428,6 +464,12 @@ export function BlacklistPage({ active = true }: { active?: boolean } = {}) {
   const [upstreamStatus, setUpstreamStatus] = useState<BlacklistUpstreamStatus | null>(null)
   const [upstreamSyncing, setUpstreamSyncing] = useState(false)
 
+  // Upstream diff (compare local vs upstream feed contents, on demand).
+  const [compareOpen, setCompareOpen] = useState(false)
+  const [compareDiff, setCompareDiff] = useState<BlacklistUpstreamDiff | null>(null)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
+
   const { toast } = useToast()
   const [sourceFilterUrl, setSourceFilterUrl] = useState<"all" | BlacklistEntry["source"]>("all")
   const [sourceFilterIp, setSourceFilterIp] = useState<"all" | BlacklistEntry["source"]>("all")
@@ -542,6 +584,25 @@ export function BlacklistPage({ active = true }: { active?: boolean } = {}) {
       toast({ title: "Upstream fetch failed", description: (e as Error).message, variant: "error" })
     } finally {
       setUpstreamSyncing(false)
+    }
+  }
+
+  const handleCompare = async () => {
+    setCompareError(null)
+    setCompareDiff(null)
+    setCompareLoading(true)
+    try {
+      const diff = await getBlacklistUpstreamDiff()
+      if (!diff.ok) {
+        setCompareError(diff.reason ?? "Failed to compare with upstream")
+      } else {
+        setCompareDiff(diff)
+      }
+    } catch (e) {
+      setCompareError((e as Error).message)
+    } finally {
+      setCompareLoading(false)
+      setCompareOpen(true)
     }
   }
 
@@ -715,7 +776,26 @@ export function BlacklistPage({ active = true }: { active?: boolean } = {}) {
       <PageHeader
         title="Blacklist"
         description="Blacklisted destinations, consumed as separate URL, IP, and domain feeds by the device firewall (nginx/fail2ban). IP entries are destinations whose host is an IP address; the domain feed is derived from the URL entries."
-      />
+      >
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleCompare}
+          disabled={compareLoading}
+        >
+          {compareLoading ? (
+            <>
+              <LoadingIcon className="h-3.5 w-3.5" />
+              Comparing…
+            </>
+          ) : (
+            <>
+              <GitCompare className="h-3.5 w-3.5" />
+              Compare with upstream
+            </>
+          )}
+        </Button>
+      </PageHeader>
 
       <div className="rounded-md border border-border bg-card shadow-sm space-y-4 p-4">
         <Toolbar
@@ -931,6 +1011,104 @@ export function BlacklistPage({ active = true }: { active?: boolean } = {}) {
               {bulkSubmitting ? "Adding…" : `Add${bulkLines.length > 0 ? ` (${bulkLines.length})` : ""}`}
             </Button>
           </div>
+        </div>
+      </Dialog>
+
+      {/* Compare with upstream */}
+      <Dialog
+        open={compareOpen}
+        onClose={() => {
+          setCompareOpen(false)
+          setCompareDiff(null)
+          setCompareError(null)
+          setCompareLoading(false)
+        }}
+        title="Compare with upstream"
+        description="Upstream values missing locally would be added to the blacklist; local values missing upstream would be pruned."
+      >
+        <div className="space-y-4">
+          {compareLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoadingIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              Comparing feeds…
+            </div>
+          ) : compareError ? (
+            <Callout title="Compare failed">{compareError}</Callout>
+          ) : compareDiff ? (
+            <>
+              {compareDiff.disabled ? (
+                <Callout tone="warning">Upstream is not configured — nothing to compare.</Callout>
+              ) : Object.entries(compareDiff.feeds ?? {}).length === 0 ? (
+                <Callout tone="info">No feeds configured.</Callout>
+              ) : (
+                <>
+                  {Object.entries(compareDiff.feeds ?? {}).map(([key, feed]) => {
+                    if (!feed) return null
+                    const label = key === "urls" ? "URL feed" : "IP feed"
+                    return (
+                      <div key={key} className="space-y-2">
+                        <h3 className="text-sm font-medium">{label}</h3>
+                        <p className="text-xs text-muted-foreground">
+                          upstream {feed.upstream_count} · local {feed.local_count} · unchanged {feed.unchanged_count} · local-only {feed.local_only_count}
+                        </p>
+                        {!feed.ok && feed.reason ? (
+                          <Callout>{feed.reason}</Callout>
+                        ) : null}
+                        {feed.errors.length > 0 ? (
+                          <div className="border border-border rounded-md p-2 text-xs text-muted-foreground">
+                            {feed.errors.map((e, i) => (
+                              <div key={i}>{e.value}: {e.error}</div>
+                            ))}
+                          </div>
+                        ) : null}
+                        {feed.to_add.length > 0 ? (
+                          <section className="space-y-1">
+                            <h4 className="text-xs font-semibold text-muted-foreground">
+                              Would be added ({feed.to_add.length})
+                            </h4>
+                            <ul className="text-xs font-mono space-y-1 list-disc pl-4">
+                              {feed.to_add.map((value) => (
+                                <li key={value}>{value}</li>
+                              ))}
+                            </ul>
+                          </section>
+                        ) : null}
+                        {feed.to_prune.length > 0 ? (
+                          <section className="space-y-1">
+                            <h4 className="text-xs font-semibold text-muted-foreground">
+                              Would be removed ({feed.to_prune.length})
+                            </h4>
+                            <ul className="text-xs font-mono space-y-1 list-disc pl-4">
+                              {feed.to_prune.map((value) => (
+                                <li key={value}>{value}</li>
+                              ))}
+                            </ul>
+                          </section>
+                        ) : null}
+                        {feed.to_add.length === 0 && feed.to_prune.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">In sync — nothing would change.</p>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button variant="outline" onClick={() => setCompareOpen(false)}>
+                  Close
+                </Button>
+                <Button
+                  onClick={async () => {
+                    await copy(formatBlacklistDiff(compareDiff!), "Blacklist diff")
+                  }}
+                  disabled={!compareDiff || compareDiff.disabled}
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy
+                </Button>
+              </div>
+            </>
+          ) : null}
         </div>
       </Dialog>
     </div>

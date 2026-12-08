@@ -469,3 +469,107 @@ async def get_upstream_status() -> dict:
             }
         },
     }
+
+
+async def get_upstream_blacklist_diff() -> dict:
+    """Read-only comparison of configured upstream feeds vs local rows.
+
+    Fetches each configured feed, normalizes its lines, and diffs against
+    ``blacklist_entries``. Inserts nothing, deletes nothing, commits
+    nothing. One failing feed is reported per-feed and does not starve
+    the others.
+    """
+    from app.database import get_db
+    from app.services.blacklist import normalize_blacklist_value
+
+    feeds = _configured_feeds()
+    if not feeds:
+        return {"ok": True, "reason": None, "disabled": True, "feeds": {}}
+
+    db = await get_db()
+    try:
+        cursor = await db.execute("SELECT kind, value, source FROM blacklist_entries")
+        rows = await cursor.fetchall()
+    finally:
+        await db.close()
+
+    local_all = {(kind, value) for kind, value, _source in rows}
+    local_upstream = {
+        (kind, value)
+        for kind, value, source in rows
+        if source == "upstream"
+    }
+    local_manual_finding = {
+        (kind, value)
+        for kind, value, source in rows
+        if source in ("manual", "finding")
+    }
+    local_count_by_kind: dict[str, int] = {}
+    for kind, _value, _source in rows:
+        local_count_by_kind[kind] = local_count_by_kind.get(kind, 0) + 1
+
+    results: dict[str, dict] = {}
+    for feed_name, url in feeds:
+        kind = _FEED_KIND[feed_name]
+        try:
+            text = await _fetch_text(url)
+        except Exception as e:
+            # One dead feed must not starve the other: record the
+            # per-feed failure and continue with the remaining feeds.
+            reason = str(e) or type(e).__name__
+            results[feed_name] = {
+                "ok": False,
+                "reason": reason,
+                "kind": kind,
+                "upstream_count": 0,
+                "local_count": local_count_by_kind.get(kind, 0),
+                "to_add": [],
+                "to_prune": [],
+                "unchanged_count": 0,
+                "local_only_count": 0,
+                "errors": [],
+            }
+            continue
+
+        upstream_set: set[tuple[str, str]] = set()
+        errors: list[dict] = []
+        for raw in parse_upstream_body(text):
+            try:
+                norm_kind, norm_value = normalize_blacklist_value(raw)
+            except ValueError as e:
+                # Invalid lines are reported per-line, never silent.
+                errors.append({"value": raw, "error": str(e)})
+                continue
+            upstream_set.add((norm_kind, norm_value))
+
+        to_add = sorted({value for _k, value in upstream_set - local_all})
+        to_prune = sorted(
+            {
+                value
+                for k, value in local_upstream
+                if k == kind and (k, value) not in upstream_set
+            }
+        )
+        unchanged_count = len(upstream_set & local_upstream)
+        local_only_count = len(
+            {(k, v) for k, v in local_manual_finding if k == kind} - upstream_set
+        )
+        results[feed_name] = {
+            "ok": True,
+            "reason": None,
+            "kind": kind,
+            "upstream_count": len(upstream_set),
+            "local_count": local_count_by_kind.get(kind, 0),
+            "to_add": to_add,
+            "to_prune": to_prune,
+            "unchanged_count": unchanged_count,
+            "local_only_count": local_only_count,
+            "errors": errors,
+        }
+
+    return {
+        "ok": all(result["ok"] for result in results.values()),
+        "reason": None,
+        "disabled": False,
+        "feeds": results,
+    }
