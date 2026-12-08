@@ -574,22 +574,28 @@ async def list_findings(
 
     # Unique-domain dedupe: pick one row per base_url (the newest, by id) in a
     # subquery, then count/page over that set so total and offsets stay in sync.
-    dedupe_clause = ""
+    #
+    # `clause` (search/minutes/exclude filters, with their `?` placeholders)
+    # must appear exactly once — inside the dedupe subquery. Repeating it in
+    # the outer query doubles the placeholders while `params` is bound only
+    # once, which raises "Incorrect number of bindings supplied" (500). The
+    # subquery already enforces the filter, so the outer `id IN (...)` needs
+    # no extra WHERE; dedupe_clause is a complete `WHERE ...` fragment used by
+    # both the count and the rows query.
     if unique_domains:
-        where_prefix = "WHERE " if not clause else " AND "
         dedupe_clause = (
-            f"{where_prefix}id IN (SELECT MAX(id) FROM findings "
-            f"{clause} GROUP BY base_url)"
+            "WHERE id IN (SELECT MAX(id) FROM findings " + clause + " GROUP BY base_url)"
         )
+    else:
+        dedupe_clause = clause
 
     count_cursor = await db.execute(
-        f"SELECT COUNT(*) as total FROM findings {clause}{dedupe_clause}", params
+        f"SELECT COUNT(*) as total FROM findings {dedupe_clause}", params
     )
     total = (await count_cursor.fetchone())["total"]
 
     cursor = await db.execute(
-        f"SELECT * FROM findings {clause}{dedupe_clause} "
-        f"ORDER BY id DESC LIMIT ? OFFSET ?",
+        f"SELECT * FROM findings {dedupe_clause} ORDER BY id DESC LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
     rows = await cursor.fetchall()

@@ -101,6 +101,26 @@ async def test_unique_domains_page_two_returns_second_domain(client, db_path):
     assert len(page2.json()["items"]) == 1
     assert page2.json()["items"][0]["base_url"] != page1.json()["items"][0]["base_url"]
 
+async def test_exclude_composes_with_unique_domains(client, db_path):
+    """exclude + unique_domains must bind params exactly once (no 500 from
+    placeholder/param mismatch between the outer query and the dedupe
+    subquery)."""
+    await _seed_findings(db_path, [
+        ("1.1.1.1", "", "http://netflix.example/watch", "netflix.example", "netflix.example", "[]", NOW),
+        ("2.2.2.2", "", "http://netflix.example/browse", "netflix.example", "netflix.example", "[]", NOW),
+        ("3.3.3.3", "", "http://porn.example/", "porn.example", "porn.example", "[]", NOW),
+        ("4.4.4.4", "", "http://safe.example/", "safe.example", "safe.example", "[]", NOW),
+    ])
+
+    res = client.get("/api/findings/", params=[("unique_domains", "true"), ("exclude", "netflix")])
+
+    assert res.status_code == 200, res.text
+    data = res.json()
+    # "netflix" removes both netflix.example rows; two distinct domains remain.
+    assert data["total"] == 2
+    assert {row["base_url"] for row in data["items"]} == {"porn.example", "safe.example"}
+    assert all(row["base_url"] != "netflix.example" for row in data["items"])
+
 
 async def test_exclude_does_not_match_client_or_server_ip(client, db_path):
     await _seed_findings(db_path, [
