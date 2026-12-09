@@ -714,7 +714,7 @@ async def test_delete_upstream_ip_is_permanent(monkeypatch, client, db_path):
 
     monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
     try:
-        resp = client.delete("/api/jaillist/1.2.3.4")
+        resp = client.delete("/api/jaillist/?value=1.2.3.4")
         assert resp.status_code == 204
 
         db = await get_db()
@@ -760,7 +760,7 @@ async def test_delete_non_upstream_ip_stays_deleted(monkeypatch, client, db_path
     await db.commit()
     await db.close()
 
-    assert client.delete("/api/jaillist/1.2.3.4").status_code == 204
+    assert client.delete("/api/jaillist/?value=1.2.3.4").status_code == 204
 
     db = await get_db()
     try:
@@ -802,7 +802,7 @@ async def test_diff_shows_deleted_from_upstream(monkeypatch, client, db_path):
 
     monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
     try:
-        assert client.delete("/api/jaillist/1.2.3.4").status_code == 204
+        assert client.delete("/api/jaillist/?value=1.2.3.4").status_code == 204
 
         result = await _run_diff(monkeypatch, db_path, body="1.2.3.4\n")
         assert result["disabled"] is False
@@ -841,7 +841,7 @@ async def test_manual_add_can_readd_deleted_upstream_ip(monkeypatch, client, db_
 
     monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
     try:
-        assert client.delete("/api/jaillist/1.2.3.4").status_code == 204
+        assert client.delete("/api/jaillist/?value=1.2.3.4").status_code == 204
 
         db = await get_db()
         await db.execute(

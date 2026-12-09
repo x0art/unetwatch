@@ -1410,7 +1410,7 @@ export async function addClientIpToJaillist(value: string): Promise<{ added: str
 }
 
 export async function deleteJaillistEntry(value: string): Promise<void> {
-  return request(`/jaillist/${encodeURIComponent(value)}`, { method: "DELETE" })
+  return request(`/jaillist/?value=${encodeURIComponent(value)}`, { method: "DELETE" })
 }
 
 export async function getJaillistSet(opts?: ReqOpts): Promise<{ ips: string[] }> {

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 
 from app.config import verify_admin
@@ -166,12 +166,12 @@ async def upstream_diff():
 
 
 @router.delete(
-    "/{value}",
+    "/",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(verify_admin)],
 )
 async def delete_jaillist_entry(
-    value: str = Path(min_length=1, max_length=500),
+    value: str = Query(min_length=1),
     db=Depends(get_db_conn),
 ):
     # Normalize like an insert so a stored `ip/32` is matched when the caller

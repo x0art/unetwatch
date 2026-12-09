@@ -156,13 +156,25 @@ def test_jaillist_delete_entry(client):
     client.post("/api/jaillist/", json={"value": "11.11.11.11"})
     assert "11.11.11.11" in client.get("/api/jaillist/ips.txt").text
 
-    resp = client.delete("/api/jaillist/11.11.11.11")
+    resp = client.delete("/api/jaillist/?value=11.11.11.11")
     assert resp.status_code == 204
     assert "11.11.11.11" not in client.get("/api/jaillist/ips.txt").text
 
 
+def test_jaillist_delete_entry_with_cidr_value(client):
+    # Regression test: stored value is CIDR `11.11.11.11/32`, frontend sends
+    # the slash percent-encoded in the query string (%2F), which must NOT
+    # break routing (query strings are not path segments).
+    client.post("/api/jaillist/", json={"value": "11.11.11.11"})
+    assert "11.11.11.11/32" in client.get("/api/jaillist/ips.txt").text
+
+    resp = client.delete("/api/jaillist/?value=11.11.11.11/32")
+    assert resp.status_code == 204, resp.text
+    assert "11.11.11.11" not in client.get("/api/jaillist/ips.txt").text
+
+
 def test_jaillist_delete_missing_returns_404(client):
-    resp = client.delete("/api/jaillist/10.10.10.10")
+    resp = client.delete("/api/jaillist/?value=10.10.10.10")
     assert resp.status_code == 404
 
 
