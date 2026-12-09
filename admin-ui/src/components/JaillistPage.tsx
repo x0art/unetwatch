@@ -32,18 +32,24 @@ function formatJaillistDiff(diff: JaillistUpstreamDiff): string {
   const lines: string[] = ["Jaillist — local vs upstream", ""]
   if (diff.disabled) {
     lines.push("Upstream is not configured — nothing to compare.")
-    return lines.join("\n")
+  } else {
+    lines.push(`upstream: ${diff.upstream_count}  local: ${diff.local_count}  unchanged: ${diff.unchanged_count}  local-only: ${diff.local_only_count}`)
+    if (diff.to_add.length) {
+      lines.push("Would be added:")
+      for (const value of diff.to_add) lines.push(`+ ${value}`)
+    }
+    if (diff.to_prune.length) {
+      lines.push("Would be removed:")
+      for (const value of diff.to_prune) lines.push(`- ${value}`)
+    }
+    if (!diff.to_add.length && !diff.to_prune.length) lines.push("In sync — nothing would change.")
   }
-  lines.push(`upstream: ${diff.upstream_count}  local: ${diff.local_count}  unchanged: ${diff.unchanged_count}  local-only: ${diff.local_only_count}`)
-  if (diff.to_add.length) {
-    lines.push("Would be added:")
-    for (const value of diff.to_add) lines.push(`+ ${value}`)
+  if (diff.deleted_from_upstream_list.length) {
+    lines.push("")
+    lines.push("Permanently deleted (blocked from sync re-add):")
+    for (const value of diff.deleted_from_upstream_list) lines.push(`x ${value}`)
+    lines.push("These will NOT come back on sync.")
   }
-  if (diff.to_prune.length) {
-    lines.push("Would be removed:")
-    for (const value of diff.to_prune) lines.push(`- ${value}`)
-  }
-  if (!diff.to_add.length && !diff.to_prune.length) lines.push("In sync — nothing would change.")
   if (diff.errors.length) {
     lines.push("Errors:")
     for (const e of diff.errors) lines.push(`${e.value}: ${e.error}`)
@@ -491,7 +497,24 @@ export function JaillistPage({ active = true }: { active?: boolean } = {}) {
           ) : compareDiff ? (
             <>
               {compareDiff.disabled ? (
-                <Callout tone="warning">Upstream is not configured — nothing to compare.</Callout>
+                <>
+                  <Callout tone="warning">Upstream is not configured — nothing to compare.</Callout>
+                  {compareDiff.deleted_from_upstream > 0 ? (
+                    <section className="space-y-1">
+                      <h4 className="text-xs font-semibold text-muted-foreground">
+                        Permanently deleted (blocked from sync re-add) ({compareDiff.deleted_from_upstream})
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        These will NOT come back on sync.
+                      </p>
+                      <ul className="text-xs font-mono space-y-1 list-disc pl-4">
+                        {compareDiff.deleted_from_upstream_list.map((value) => (
+                          <li key={value}>{value}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : null}
+                </>
               ) : (
                 <>
                   <h3 className="text-sm font-medium">Jail feed</h3>
@@ -527,6 +550,21 @@ export function JaillistPage({ active = true }: { active?: boolean } = {}) {
                       </h4>
                       <ul className="text-xs font-mono space-y-1 list-disc pl-4">
                         {compareDiff.to_prune.map((value) => (
+                          <li key={value}>{value}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : null}
+                  {compareDiff.deleted_from_upstream > 0 ? (
+                    <section className="space-y-1">
+                      <h4 className="text-xs font-semibold text-muted-foreground">
+                        Permanently deleted (blocked from sync re-add) ({compareDiff.deleted_from_upstream})
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        These will NOT come back on sync.
+                      </p>
+                      <ul className="text-xs font-mono space-y-1 list-disc pl-4">
+                        {compareDiff.deleted_from_upstream_list.map((value) => (
                           <li key={value}>{value}</li>
                         ))}
                       </ul>

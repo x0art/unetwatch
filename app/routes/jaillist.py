@@ -131,6 +131,7 @@ async def bulk_delete_jaillist(payload: JaillistBulkDelete, db=Depends(get_db_co
         if cursor.rowcount:
             touched = True
     if touched:
+        await db.commit()
         # Regenerate the feed so the public .txt file matches the DB.
         await sync_regenerate_jail(db)
     return {"deleted": deleted}
@@ -175,21 +176,37 @@ async def delete_jaillist_entry(
 ):
     # Normalize like an insert so a stored `ip/32` is matched when the caller
     # passes a bare `ip`. Also match the passed-in value as-is so pre-/32
-    # legacy rows (still bare) stay deletable.
     try:
         lookup = normalize_jaillist_value(value)
     except ValueError:
         lookup = value
     candidates = (lookup, value) if lookup != value else (lookup,)
     placeholders = ",".join("?" for _ in candidates)
+
+    # Remember the row's source + stored value before deleting: an operator
+    # deletion of an upstream IP must be permanent — the sync consults
+    # jaillist_deleted_upstream and never re-adds a recorded value.
     cursor = await db.execute(
-        "DELETE FROM jaillist_entries WHERE value IN"
-        f" ({placeholders})",
+        f"SELECT value, source FROM jaillist_entries WHERE value IN ({placeholders})",
         candidates,
     )
-    await db.commit()
-    if cursor.rowcount == 0:
+    row = await cursor.fetchone()
+    if row is None:
         raise HTTPException(status_code=404, detail="Jaillist entry not found")
+    stored_value = row["value"]
+    source = row["source"]
+
+    cursor = await db.execute(
+        f"DELETE FROM jaillist_entries WHERE value IN ({placeholders})",
+        candidates,
+    )
+    if source == "upstream":
+        await db.execute(
+            "INSERT OR IGNORE INTO jaillist_deleted_upstream (value, deleted_at)"
+            " VALUES (?, CURRENT_TIMESTAMP)",
+            (stored_value,),
+        )
+    await db.commit()
     # Regenerate the feed so the public .txt file matches the DB.
     await sync_regenerate_jail(db)
     return None

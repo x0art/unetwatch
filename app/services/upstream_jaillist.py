@@ -11,8 +11,8 @@ After any insert, the static jail feed is regenerated via
 (file ``jail-ips.txt``) matches.
 """
 
-import logging
 import asyncio
+import logging
 from datetime import UTC, datetime
 
 log = logging.getLogger("unetwatch")
@@ -94,6 +94,11 @@ async def _do_sync(allow_empty_prune: bool = False) -> dict:
     seen: set[str] = set()
 
     db = await get_db()
+
+    # Upstream IPs the operator explicitly deleted are never re-inserted by
+    # sync, so an operator deletion is permanent across syncs.
+    cursor = await db.execute("SELECT value FROM jaillist_deleted_upstream")
+    deleted_upstream = {row[0] for row in await cursor.fetchall()}
     try:
         text = await _fetch_text(url)
         lines = parse_upstream_body(text)
@@ -103,6 +108,11 @@ async def _do_sync(allow_empty_prune: bool = False) -> dict:
                 value = normalize_jaillist_value(raw)
             except ValueError as e:
                 errors.append({"value": raw, "error": str(e)})
+                continue
+            if value in deleted_upstream:
+                # Operator explicitly deleted this upstream IP — never
+                # resurrect it on a subsequent sync.
+                skipped += 1
                 continue
             if value in seen:
                 # Duplicate within this fetch — report, don't re-insert.
@@ -243,16 +253,35 @@ async def get_upstream_jaillist_diff() -> dict:
 
     url = get_settings().upstream_jaillist_urls
     if not url:
+        db = await get_db()
+        try:
+            cursor = await db.execute("SELECT value, source FROM jaillist_entries")
+            rows = await cursor.fetchall()
+            cursor = await db.execute(
+                "SELECT value FROM jaillist_deleted_upstream ORDER BY value"
+            )
+            deleted_from_upstream_list = [
+                row[0] for row in await cursor.fetchall()
+            ]
+        finally:
+            await db.close()
+
+        local_all = {value for value, _source in rows}
+        local_manual_finding = {
+            value for value, source in rows if source in ("manual", "finding")
+        }
         return {
             "ok": True,
             "reason": None,
             "disabled": True,
             "upstream_count": 0,
-            "local_count": 0,
+            "local_count": len(local_all),
             "to_add": [],
             "to_prune": [],
             "unchanged_count": 0,
-            "local_only_count": 0,
+            "local_only_count": len(local_manual_finding),
+            "deleted_from_upstream": len(deleted_from_upstream_list),
+            "deleted_from_upstream_list": deleted_from_upstream_list,
             "errors": [],
         }
 
@@ -260,6 +289,12 @@ async def get_upstream_jaillist_diff() -> dict:
     try:
         cursor = await db.execute("SELECT value, source FROM jaillist_entries")
         rows = await cursor.fetchall()
+        cursor = await db.execute(
+            "SELECT value FROM jaillist_deleted_upstream ORDER BY value"
+        )
+        deleted_from_upstream_list = [
+            row[0] for row in await cursor.fetchall()
+        ]
     finally:
         await db.close()
 
@@ -272,16 +307,28 @@ async def get_upstream_jaillist_diff() -> dict:
     try:
         text = await _fetch_text(url)
     except Exception as e:
+        db = await get_db()
+        try:
+            cursor = await db.execute(
+                "SELECT value FROM jaillist_deleted_upstream ORDER BY value"
+            )
+            deleted_from_upstream_list = [
+                row[0] for row in await cursor.fetchall()
+            ]
+        finally:
+            await db.close()
         return {
             "ok": False,
             "reason": str(e) or type(e).__name__,
             "disabled": False,
             "upstream_count": 0,
-            "local_count": len(local_all),
+            "local_count": 0,
             "to_add": [],
             "to_prune": [],
             "unchanged_count": 0,
             "local_only_count": 0,
+            "deleted_from_upstream": len(deleted_from_upstream_list),
+            "deleted_from_upstream_list": deleted_from_upstream_list,
             "errors": [],
         }
 
@@ -304,5 +351,7 @@ async def get_upstream_jaillist_diff() -> dict:
         "to_prune": sorted(local_upstream - upstream_set),
         "unchanged_count": len(upstream_set & local_upstream),
         "local_only_count": len(local_manual_finding - upstream_set),
+        "deleted_from_upstream": len(deleted_from_upstream_list),
+        "deleted_from_upstream_list": deleted_from_upstream_list,
         "errors": errors,
     }

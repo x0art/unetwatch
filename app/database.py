@@ -254,6 +254,15 @@ async def init_db():
                 UNIQUE (value)
             )
         """)
+        # Operator deletions of upstream IPs, remembered so the upstream sync
+        # never re-inserts them: an operator deletion is permanent.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS jaillist_deleted_upstream (
+                value TEXT NOT NULL,
+                deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (value)
+            )
+        """)
 
         # Migration (§7.1): findability columns on jaillist_entries so a jail
         # entry can explain itself months later (who, why, with what evidence) —

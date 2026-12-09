@@ -1488,6 +1488,8 @@ export interface JaillistUpstreamDiff {
   to_prune: string[]
   unchanged_count: number
   local_only_count: number
+  deleted_from_upstream: number
+  deleted_from_upstream_list: string[]
   errors: { value: string; error: string }[]
 }
 

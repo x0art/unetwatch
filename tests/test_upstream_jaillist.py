@@ -551,6 +551,8 @@ async def test_diff_disabled_when_env_empty(monkeypatch, db_path):
         "to_prune": [],
         "unchanged_count": 0,
         "local_only_count": 0,
+        "deleted_from_upstream": 0,
+        "deleted_from_upstream_list": [],
         "errors": [],
     }
 
@@ -629,5 +631,240 @@ async def test_upstream_diff_route(monkeypatch, client):
         assert body["unchanged_count"] == 0
         assert body["local_only_count"] == 0
         assert body["errors"] == []
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_bulk_delete_actually_deletes_entries(client):
+    client.post("/api/jaillist/bulk", json={"values": ["1.2.3.4", "5.6.7.8"]})
+
+    resp = client.post(
+        "/api/jaillist/bulk-delete",
+        json={"values": ["1.2.3.4", "5.6.7.8"]},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["deleted"] == 2
+
+    entries = client.get("/api/jaillist/entries").json()["ips"]
+    assert "1.2.3.4/32" not in entries
+    assert "5.6.7.8/32" not in entries
+
+
+async def test_bulk_delete_nonexistent_ip_returns_zero(client):
+    resp = client.post(
+        "/api/jaillist/bulk-delete",
+        json={"values": ["9.9.9.9"]},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["deleted"] == 0
+
+
+async def test_diff_local_count_when_upstream_disabled(monkeypatch, db_path):
+    seed = [
+        ("1.2.3.4/32", "manual"),
+        ("5.6.7.8/32", "finding"),
+    ]
+    result = await _run_diff(monkeypatch, db_path, seed=seed)
+    assert result["disabled"] is True
+    assert result["ok"] is True
+    assert result["upstream_count"] == 0
+    assert result["local_count"] == 2
+    assert result["to_add"] == []
+    assert result["to_prune"] == []
+    assert result["unchanged_count"] == 0
+    assert result["local_only_count"] == 2
+    assert result["errors"] == []
+
+
+async def test_diff_local_count_when_upstream_disabled_empty_db(monkeypatch, db_path):
+    result = await _run_diff(monkeypatch, db_path)
+    assert result["disabled"] is True
+    assert result["ok"] is True
+    assert result["upstream_count"] == 0
+    assert result["local_count"] == 0
+    assert result["to_add"] == []
+    assert result["to_prune"] == []
+    assert result["unchanged_count"] == 0
+    assert result["local_only_count"] == 0
+    assert result["errors"] == []
+# ----- Permanent delete of upstream IPs (deleted_upstream tracking) -----
+
+
+async def test_delete_upstream_ip_is_permanent(monkeypatch, client, db_path):
+    """Operator-deleted upstream IP must never reappear on a later sync."""
+    from app.config import get_settings
+    from app.database import get_db, init_db
+    from app.services import upstream_jaillist as uj
+
+    await init_db()
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO jaillist_entries (value, source) VALUES (?, 'upstream')",
+        ("1.2.3.4/32",),
+    )
+    await db.commit()
+    await db.close()
+
+    monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", JAIL_FEED)
+    get_settings.cache_clear()
+
+    async def fake_fetch(url: str) -> str:
+        assert url == JAIL_FEED
+        return "1.2.3.4\n"
+
+    monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
+    try:
+        resp = client.delete("/api/jaillist/1.2.3.4")
+        assert resp.status_code == 204
+
+        db = await get_db()
+        try:
+            cur = await db.execute(
+                "SELECT value FROM jaillist_entries WHERE value = ?",
+                ("1.2.3.4/32",),
+            )
+            assert await cur.fetchone() is None
+            cur = await db.execute(
+                "SELECT value FROM jaillist_deleted_upstream ORDER BY value"
+            )
+            assert [row[0] for row in await cur.fetchall()] == ["1.2.3.4/32"]
+        finally:
+            await db.close()
+
+        # The next sync must not re-add an operator-deleted upstream IP.
+        result = await uj.sync_upstream_jaillist()
+        assert result["ok"] is True
+        db = await get_db()
+        try:
+            cur = await db.execute(
+                "SELECT value, source FROM jaillist_entries WHERE value = ?",
+                ("1.2.3.4/32",),
+            )
+            assert await cur.fetchone() is None
+        finally:
+            await db.close()
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_delete_non_upstream_ip_stays_deleted(monkeypatch, client, db_path):
+    """Deleting a manual row just deletes it; the diff must not count it."""
+    from app.database import get_db, init_db
+
+    await init_db()
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO jaillist_entries (value, source) VALUES (?, 'manual')",
+        ("1.2.3.4/32",),
+    )
+    await db.commit()
+    await db.close()
+
+    assert client.delete("/api/jaillist/1.2.3.4").status_code == 204
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT value FROM jaillist_entries WHERE value = ?",
+            ("1.2.3.4/32",),
+        )
+        assert await cur.fetchone() is None
+    finally:
+        await db.close()
+
+    result = await _run_diff(monkeypatch, db_path)  # upstream disabled
+    assert result["disabled"] is True
+    assert result["local_count"] == 0
+
+
+async def test_diff_shows_deleted_from_upstream(monkeypatch, client, db_path):
+    """Diff lists permanently deleted upstream IPs and excludes them from
+    local_count."""
+    from app.config import get_settings
+    from app.database import get_db, init_db
+    from app.services import upstream_jaillist as uj
+
+    await init_db()
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO jaillist_entries (value, source) VALUES (?, 'upstream')",
+        ("1.2.3.4/32",),
+    )
+    await db.commit()
+    await db.close()
+
+    monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", JAIL_FEED)
+    get_settings.cache_clear()
+
+    async def fake_fetch(url: str) -> str:
+        assert url == JAIL_FEED
+        return "1.2.3.4\n"
+
+    monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
+    try:
+        assert client.delete("/api/jaillist/1.2.3.4").status_code == 204
+
+        result = await _run_diff(monkeypatch, db_path, body="1.2.3.4\n")
+        assert result["disabled"] is False
+        assert result["ok"] is True
+        assert result["upstream_count"] == 1
+        assert result["local_count"] == 0
+        assert result["to_add"] == ["1.2.3.4/32"]
+        assert result["deleted_from_upstream"] == 1
+        assert result["deleted_from_upstream_list"] == ["1.2.3.4/32"]
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_manual_add_can_readd_deleted_upstream_ip(monkeypatch, client, db_path):
+    """After permanent delete, a manual re-add keeps source='manual' across
+    syncs (sync skips re-inserting it as upstream)."""
+    from app.config import get_settings
+    from app.database import get_db, init_db
+    from app.services import upstream_jaillist as uj
+
+    await init_db()
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO jaillist_entries (value, source) VALUES (?, 'upstream')",
+        ("1.2.3.4/32",),
+    )
+    await db.commit()
+    await db.close()
+
+    monkeypatch.setenv("UPSTREAM_JAILLIST_URLS", JAIL_FEED)
+    get_settings.cache_clear()
+
+    async def fake_fetch(url: str) -> str:
+        assert url == JAIL_FEED
+        return "1.2.3.4\n"
+
+    monkeypatch.setattr(uj, "_fetch_text", fake_fetch)
+    try:
+        assert client.delete("/api/jaillist/1.2.3.4").status_code == 204
+
+        db = await get_db()
+        await db.execute(
+            "INSERT OR IGNORE INTO jaillist_entries (value, source)"
+            " VALUES (?, 'manual')",
+            ("1.2.3.4/32",),
+        )
+        await db.commit()
+        await db.close()
+
+        result = await uj.sync_upstream_jaillist()
+        assert result["ok"] is True
+
+        db = await get_db()
+        try:
+            cur = await db.execute(
+                "SELECT source FROM jaillist_entries WHERE value = ?",
+                ("1.2.3.4/32",),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            assert row["source"] == "manual"
+        finally:
+            await db.close()
     finally:
         get_settings.cache_clear()
